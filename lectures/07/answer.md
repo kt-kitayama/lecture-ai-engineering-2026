@@ -78,9 +78,41 @@ SSOのリージョンをap-northeast-1にしたが、ほかのリソースはす
 
 - どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
 - やったこと：
+  - STEP 1〜5 を通して、Terraform でチャットアプリを AWS（us-east-1）に初回デプロイし、公開 URL でのログイン・チャット応答・未認証 API へのアクセス拒否（401）・CloudWatch Logs の出力を確認した。
+  - `terraform state list` で作成されたリソースとアプリ構成の対応を整理し、STEP 5 のログのトークン数をもとに月額推論コストを試算した。
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
+  - **動作（STEP 5 のログより）**
+    - 時刻：`2026-12-05T15:53:18Z`（UTC）
+    - 使用モデル：`us.amazon.nova-lite-v1:0`
+    - トークン数：入力 `14` トークン / 出力 `216` トークン（合計 `230` トークン）
+    - 実行時間・メモリ：`Duration: 3312.97 ms`、`Billed Duration: 3565 ms`、`Init Duration: 251.92 ms`（コールドスタート）、`Max Memory Used: 90 MB` / `128 MB`
+  - **公開範囲**
+    - 画面の URL（CloudFront）はインターネットからアクセスでき、ログイン画面が表示される。
+    - 画面からの新規サインアップ（Create Account）は無効化されており、`terraform.tfvars` の `allowed_emails` に登録したユーザー以外はログインできない。
+    - API（API Gateway）は Cognito の認証トークンが必須であり、未ログイン状態で呼び出すと `HTTP/2 401` が返り、Lambda は実行されない。
+  - **構成（`terraform state list` と役割の対応）**
+    - 画面の配信（CDN / CloudFront）：`aws_cloudfront_distribution.website`、`aws_cloudfront_origin_access_control.website`
+    - 画面ファイルの保存（S3）：`aws_s3_bucket.website`、`aws_s3_bucket_cors_configuration.website`、`aws_s3_bucket_policy.website`、`aws_s3_bucket_public_access_block.website`、`aws_s3_object.config_js`、`aws_s3_object.frontend["assets/index-CcxwEGk7.css"]`、`aws_s3_object.frontend["assets/index-Y9S7VBKr.js"]`、`aws_s3_object.index_html`
+    - 利用者の認証（Cognito）：`aws_cognito_user_pool.chatbot`、`aws_cognito_user_pool_client.chatbot`、`aws_cognito_user.allowed[0]`
+    - API の入口（API Gateway）：`aws_api_gateway_rest_api.chatbot`、`aws_api_gateway_resource.chat`、`aws_api_gateway_method.chat_post`、`aws_api_gateway_method.options["chat"]`、`aws_api_gateway_method.options["root"]`、`aws_api_gateway_integration.chat_post`、`aws_api_gateway_integration.options["chat"]`、`aws_api_gateway_integration.options["root"]`、`aws_api_gateway_method_response.options["chat"]`、`aws_api_gateway_method_response.options["root"]`、`aws_api_gateway_integration_response.options["chat"]`、`aws_api_gateway_integration_response.options["root"]`、`aws_api_gateway_authorizer.cognito`、`aws_api_gateway_deployment.chatbot`、`aws_api_gateway_stage.prod`、`aws_api_gateway_gateway_response.cors["DEFAULT_4XX"]`、`aws_api_gateway_gateway_response.cors["DEFAULT_5XX"]`
+    - アプリの処理（Lambda）：`aws_lambda_function.chat`、`aws_iam_role.chat_lambda`、`aws_iam_role_policy_attachment.chat_lambda_basic`、`aws_lambda_permission.api_gateway`
+    - 回答の生成（Bedrock）：`aws_iam_role_policy.chat_lambda_bedrock`（および Lambda 環境変数 `MODEL_ID`）
+    - ログ（CloudWatch Logs）：`aws_cloudwatch_log_group.chat_lambda`
+  - **月額試算（推論コスト・無料利用枠を引く前）**
+    - 前提：利用者 100人 × 1日 10回 × 20日 = 月 20,000 回。1回あたり入力 14 トークン・出力 216 トークン（STEP 5 のログより。実際は会話履歴が蓄積するため入力トークンはさらに増える）。
+    - 単価（Amazon Nova Lite / `us-east-1`）：入力 `$0.06 / 100万トークン`、出力 `$0.24 / 100万トークン`
+    - 計算：
+      - 入力：20,000 × 14 = 280,000 トークン（0.28M）→ `0.28 × $0.06 = $0.0168`
+      - 出力：20,000 × 216 = 4,320,000 トークン（4.32M）→ `4.32 × $0.24 = $1.0368`
+      - 推論の月額合計：**約 $1.05 / 月**
+    - 補足：上記とは別に Lambda・API Gateway・CloudFront・S3・CloudWatch Logs の利用料がかかる（無料利用枠の条件は別途確認が必要）。
+    - 参考ページ：https://aws.amazon.com/jp/nova/pricing/
 - AI ツールを使った箇所と、自分で確かめた範囲：
+  - AI ツールを使った箇所：環境構築時のエラー対処（Windows 環境での改行コード CRLF→LF 変換など）、構成の整理、月額試算の計算式の作成。
+  - 自分で確かめた範囲：AWS SSO ログイン、Terraform の plan/apply、公開 URL からのログインとチャット応答、`curl` による 401 確認、CloudWatch Logs の取得、`terraform state list` の実行結果、Bedrock の料金単価。
 - 気づき・疑問：
+  - SSO のログイン窓口（`ap-northeast-1`）とアプリのデプロイ先（`us-east-1`）でリージョンが異なる理由が、Bedrock のモデル対応や運営側の認証基盤の配置によるものだと理解できた。
+  - `terraform state list` を見ると、裏側で CORS 設定や IAM ロールなど細かいリソースまで含めて 36 個ものリソースが管理されていることが実感できた。
 
 ### 実装 の記録
 
