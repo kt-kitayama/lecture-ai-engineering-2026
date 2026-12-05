@@ -119,9 +119,23 @@ SSOのリージョンをap-northeast-1にしたが、ほかのリソースはす
 <!-- 実装まで進んだら書きます。 -->
 
 - 変更したところと理由：
+  - `simplechat/terraform/terraform.tfvars` の `model_id` を `"us.amazon.nova-lite-v1:0"` から `"us.amazon.nova-micro-v1:0"` に変更した。
+  - 理由：Amazon Nova Micro はテキスト特化の軽量・低コストモデル（入力 $0.035 / 出力 $0.14 per 1M tokens）であり、応答速度や回答の簡潔さにどのような変化が出るかを確認するため。
 - plan の差分（最後の行と、変わるリソース）：
+  - 最後の行：`Plan: 0 to add, 1 to change, 0 to destroy.`
+  - 変わるリソース：`aws_lambda_function.chat`（update in-place。環境変数 `MODEL_ID` のみ `"us.amazon.nova-lite-v1:0" -> "us.amazon.nova-micro-v1:0"` に更新。出力の `model_id` も同様に更新）
 - 変更の前後の結果（同じ質問での違い）：
+  - **変更前（`us.amazon.nova-lite-v1:0`）**
+    - トークン数：入力 `247` / 出力 `216`（合計 `463`）
+    - 実行時間：`Duration: 3486.21 ms`（`Init Duration: 366.44 ms`）
+    - 回答の傾向：4つのトピック（テクノロジーと未来、文化とアート、健康とウェルネス、環境とサステナビリティ）を丁寧な説明付きで提案。
+  - **変更後（`us.amazon.nova-micro-v1:0`）**
+    - トークン数：入力 `481`（※会話履歴の蓄積により増加） / 出力 `185`（合計 `666`）
+    - 実行時間：`Duration: 3294.23 ms`（`Init Duration: 338.80 ms`）
+    - 回答の傾向：5つのトピック（最新の映画やドラマ、本のレビュー、旅行体験、テクノロジーのトレンド、趣味やスポーツ）を提案。1項目あたりの文章が少し簡潔になり、出力トークン数と実行時間がやや減少した。
 - 戻し方と、戻した結果：
+  - 戻し方：`simplechat/terraform/terraform.tfvars` の `model_id` を `"us.amazon.nova-lite-v1:0"` に書き直し、`terraform plan -out=day7.tfplan` で差分（`Plan: 0 to add, 1 to change, 0 to destroy.`）を確認してから `terraform apply day7.tfplan` を実行。
+  - 戻した結果：`Apply complete! Resources: 0 added, 1 changed, 0 destroyed.`（`terraform output model_id` が `"us.amazon.nova-lite-v1:0"` に戻り、再テスト後の Lambda ログでも `Using model: us.amazon.nova-lite-v1:0` となったことを確認）
 
 ### 発展1 の記録
 
