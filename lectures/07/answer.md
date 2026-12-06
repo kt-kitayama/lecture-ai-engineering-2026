@@ -76,7 +76,7 @@ SSOのリージョンをap-northeast-1にしたが、ほかのリソースはす
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
+- どこまで進んだか：発展1
 - やったこと：
   - STEP 1〜5 を通して、Terraform でチャットアプリを AWS（us-east-1）に初回デプロイし、公開 URL でのログイン・チャット応答・未認証 API へのアクセス拒否（401）・CloudWatch Logs の出力を確認した。
   - `terraform state list` で作成されたリソースとアプリ構成の対応を整理し、STEP 5 のログのトークン数をもとに月額推論コストを試算した。
@@ -142,11 +142,23 @@ SSOのリージョンをap-northeast-1にしたが、ほかのリソースはす
 <!-- 発展1 まで進んだら書きます。API キーは書きません。 -->
 
 - 接続先と、使ったモデル：
+  - 接続先：Gemini API（`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent`）
+  - 使用モデル：`gemini-3.5-flash-lite`
 - API の仕様（認証・リクエストとレスポンスの形）：
+  - 認証：HTTP ヘッダー `x-goog-api-key` に API キーを指定。
+  - リクエスト：JSON の `contents` 配列に `role`（`user` / `model`。画面側の `assistant` を `model` に変換）と `parts: [{"text": ...}]` を指定。生成設定は `generationConfig`（`maxOutputTokens`、`temperature`、`topP`）。
+  - レスポンス：回答本文は `candidates[0].content.parts[0].text`、トークン数は `usageMetadata` に格納される。
 - API キーの渡し方：
+  - Terraform の state に平文で残らないよう、AWS CLI（`aws secretsmanager create-secret`）で AWS Secrets Manager（`simplechat/gemini-api-key`）に直接保存した。
+  - Terraform では `data "aws_secretsmanager_secret"` で ARN のみを参照し、Lambda 実行ロールにそのシークレット限定の `secretsmanager:GetSecretValue` 権限を付与。Lambda 環境変数 `GEMINI_API_KEY_SECRET_ARN` 経由で ARN を渡し、Python コード内のグローバル変数にキャッシュして再利用した。
 - 観測した失敗と、その原因・修正の根拠：
+  - `aws secretsmanager create-secret` 実行時に `Token has expired and refresh failed` エラーが発生。AWS SSO のトークン期限切れが原因だったため、`aws sso login --use-device-code --profile lecture-practical-ai-engineering` で再ログインしてから実行し解消した。
 - 動作の結果（Lambda のログなど）：
+  - `plan`：`Plan: 1 to add, 1 to change, 0 to destroy.`（`aws_iam_role_policy.chat_lambda_secrets` 追加、`aws_lambda_function.chat` 更新）
+  - ログ：`Using model: gemini-3.5-flash-lite`、`finishReason: STOP`、`usageMetadata`（`promptTokenCount: 2162`、`candidatesTokenCount: 122`、`totalTokenCount: 2284`）、`Duration: 3789.01 ms`、`Max Memory Used: 91 MB`、`Init Duration: 390.32 ms`
 - 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：
+  - `plan` の最後の行：`Plan: 0 to add, 1 to change, 1 to destroy.`
+  - ログの `Using model:`：`Using model: us.amazon.nova-lite-v1:0`
 
 ### 発展2 の記録
 
@@ -170,6 +182,6 @@ SSOのリージョンをap-northeast-1にしたが、ほかのリソースはす
 <!-- 宿題まで書き終え、もう AWS を使わないと決めたときに片付けて、この欄を書いて push します。
      期限を過ぎても発展を続ける場合は「後で行う」を選んで予定の時期を書き、片付けたらこの欄を書き直して push します。 -->
 
-- 片付けの状況：済 / 後で行う（予定の時期：　　）
-- `terraform destroy` の最後の行：
-- state 用のバケットの削除（`delete-state-bucket.sh` の最後の行。バケット名に含まれるアカウント ID は伏せます）：
+- 片付けの状況：済
+- `terraform destroy` の最後の行：Destroy complete! Resources: 36 destroyed.
+- state 用のバケットの削除（`delete-state-bucket.sh` の最後の行。バケット名に含まれるアカウント ID は伏せます）：バケット simplechat-tfstate-XXXXXXXXXXXX-us-east-1 を削除しました。
